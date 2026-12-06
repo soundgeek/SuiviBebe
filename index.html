@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0a0a0c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Suivi Bébé</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #0a0a0c;
+      --card: #16161a;
+      --border: #2a2a32;
+      --text: #f0f0f5;
+      --muted: #8e8e9e;
+      --accent-milk: #3b82f6;
+      --accent-sleep: #8b5cf6;
+      --accent-diaper: #eab308;
+      --accent-temp: #ef4444;
+      --accent-ok: #10b981;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 500px;
+      margin: 0 auto;
+    }
+
+    /* Barre de synchronisation / Auth */
+    .sync-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding: 2px 4px;
+    }
+    .sync-status { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-diaper); }
+    .dot.online { background: var(--accent-ok); }
+    .dot.offline { background: var(--accent-temp); }
+    .btn-auth {
+      background: #222228;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.78rem;
+      min-height: auto;
+    }
+
+    /* Bandeau Résumé */
+    .status-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      text-align: center;
+    }
+    .status-item span { display: block; font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+    .status-item strong { font-size: 0.92rem; margin-top: 3px; display: block; }
+
+    /* Cartes d'action */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .card-title {
+      font-size: 0.76rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+    button {
+      background: #222228;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      min-height: 54px;
+      font-size: 0.98rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.05s, background 0.15s;
+    }
+    button:active { transform: scale(0.97); }
+
+    .btn-sleep { width: 100%; min-height: 66px; font-size: 1.12rem; background: #261d3d; border-color: var(--accent-sleep); }
+    .btn-sleep.sleeping { background: var(--accent-sleep); color: #fff; }
+    .btn-milk { border-color: rgba(59, 130, 246, 0.45); }
+    .btn-diaper { border-color: rgba(234, 179, 8, 0.45); }
+
+    .stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .stepper-val { font-size: 1.35rem; font-weight: 700; min-width: 85px; text-align: center; font-variant-numeric: tabular-nums; }
+    .btn-validate { background: var(--accent-ok); color: #000; border: none; flex: 1; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { min-height: 40px; padding: 0 12px; font-size: 0.85rem; border-radius: 20px; }
+
+    .log-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
+    .log-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      background: #1e1e24;
+      border-radius: 8px;
+    }
+    .log-meta { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+
+    #toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--accent-ok);
+      color: #000;
+      padding: 10px 20px;
+      border-radius: 30px;
+      font-weight: 700;
+      display: none;
+      z-index: 100;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="toast">Enregistré</div>
+
+  <!-- Barre Connexion & Sync -->
+  <div class="sync-bar">
+    <div class="sync-status">
+      <div id="sync-dot" class="dot"></div>
+      <span id="sync-label">Non connecté</span>
+    </div>
+    <div style="display: flex; gap: 6px;">
+      <button class="btn-auth" onclick="pullFromSheets()">Actualiser</button>
+      <button id="auth-btn" class="btn-auth" onclick="handleAuthClick()">Connexion Google</button>
+    </div>
+  </div>
+
+  <!-- Bandeau Résumé -->
+  <div class="status-bar">
+    <div class="status-item">
+      <span>Dernière tétée</span>
+      <strong id="last-milk">--</strong>
+    </div>
+    <div class="status-item">
+      <span>Sommeil</span>
+      <strong id="sleep-status">Éveillé</strong>
+    </div>
+    <div class="status-item">
+      <span>Couche</span>
+      <strong id="last-diaper">--</strong>
+    </div>
+  </div>
+
+  <!-- Sommeil -->
+  <button id="btn-sleep" class="btn-sleep" onclick="toggleSleep()">
+    Coucher maintenant
+  </button>
+
+  <!-- Alimentation -->
+  <div class="card">
+    <div class="card-title"><span>Alimentation</span></div>
+    <div class="grid-2">
+      <button class="btn-milk" onclick="logEvent('TETEE', 'Sein Gauche', '', '')">Sein Gauche</button>
+      <button class="btn-milk" onclick="logEvent('TETEE', 'Sein Droit', '', '')">Sein Droit</button>
+    </div>
+    <div class="stepper">
+      <button onclick="adjustMilk(-10)" style="width: 54px;">-10</button>
+      <div class="stepper-val"><span id="milk-val">90</span> ml</div>
+      <button onclick="adjustMilk(10)" style="width: 54px;">+10</button>
+      <button class="btn-validate" onclick="logEvent('TETEE', 'Biberon', milkMl + ' ml', '')">OK Biberon</button>
+    </div>
+  </div>
+
+  <!-- Couche -->
+  <div class="card">
+    <div class="card-title"><span>Couche</span></div>
+    <div class="grid-3">
+      <button class="btn-diaper" onclick="logEvent('COUCHE', 'Urines', '', '')">Urines</button>
+      <button class="btn-diaper" onclick="logEvent('COUCHE', 'Selles', '', '')">Selles</button>
+      <button class="btn-diaper" onclick="logEvent('COUCHE', 'Urines + Selles', '', '')">Les deux</button>
+    </div>
+  </div>
+
+  <!-- Température -->
+  <div class="card">
+    <div class="card-title"><span>Température</span></div>
+    <div class="stepper" style="margin-top: 0;">
+      <button onclick="adjustTemp(-0.1)" style="width: 54px;">-0.1</button>
+      <div class="stepper-val"><span id="temp-val">37.0</span> °C</div>
+      <button onclick="adjustTemp(0.1)" style="width: 54px;">+0.1</button>
+      <button class="btn-validate" onclick="logEvent('TEMP', 'Température', tempVal.toFixed(1) + ' °C', '')">OK Temp</button>
+    </div>
+  </div>
+
+  <!-- État / Notes rapides -->
+  <div class="card">
+    <div class="card-title"><span>État & Remarques</span></div>
+    <div class="chips">
+      <button class="chip" onclick="logEvent('NOTE', 'Calme', '', '')">Calme</button>
+      <button class="chip" onclick="logEvent('NOTE', 'Pleurs', '', '')">Pleurs</button>
+      <button class="chip" onclick="logEvent('NOTE', 'Coliques', '', '')">Coliques</button>
+      <button class="chip" onclick="logEvent('NOTE', 'Régurgitation', '', '')">Régurgitation</button>
+      <button class="chip" onclick="logEvent('NOTE', 'Vitamine D', '', '')">Vitamine D</button>
+      <button class="chip" onclick="promptNote()">+ Texte / Dictée</button>
+    </div>
+  </div>
+
+  <!-- Historique récent -->
+  <div class="card">
+    <div class="card-title">
+      <span>Dernières entrées</span>
+      <span onclick="undoLast()" style="color: var(--accent-temp); cursor: pointer;">Annuler dernier local</span>
+    </div>
+    <ul class="log-list" id="log-list"></ul>
+  </div>
+
+  <script>
+    // ==========================================
+    // CONFIGURATION À REMPLIR
+    // ==========================================
+    const CLIENT_ID = '434536595779-7milh2kno0l542nvig0mosm4jd7ivfkh.apps.googleusercontent.com';
+    const SPREADSHEET_ID = '17bHgQCwkP4_vJNppMiC31KwdGGrdA1Dlt2Sx99aGLJA';
+    const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/userinfo.profile';
+
+    // ==========================================
+    // ÉTAT LOCAL & FILE D'ATTENTE HORS-LIGNE
+    // ==========================================
+    let tokenClient;
+    let accessToken = localStorage.getItem('g_token') || null;
+    let tokenExpiry = parseInt(localStorage.getItem('g_token_expiry') || '0', 10);
+    let userName = localStorage.getItem('g_username') || 'Parent';
+
+    let milkMl = parseInt(localStorage.getItem('last_milk_ml') || '90', 10);
+    let tempVal = 37.0;
+    let isSleeping = localStorage.getItem('is_sleeping') === 'true';
+    let sleepStart = localStorage.getItem('sleep_start') ? new Date(localStorage.getItem('sleep_start')) : null;
+
+    let logs = JSON.parse(localStorage.getItem('baby_logs') || '[]');
+    let syncQueue = JSON.parse(localStorage.getItem('baby_sync_queue') || '[]');
+    let isSyncing = false;
+
+    // Initialisation Google Identity Services
+    window.onload = () => {
+      document.getElementById('milk-val').textContent = milkMl;
+      updateSleepButtonUI();
+      updateUI();
+
+      if (window.google && google.accounts) {
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: CLIENT_ID,
+          scope: SCOPES,
+          callback: async (resp) => {
+            if (resp.error) {
+              updateSyncStatus('offline', 'Erreur Auth');
+              return;
+            }
+            accessToken = resp.access_token;
+            tokenExpiry = Date.now() + (resp.expires_in - 60) * 1000;
+            localStorage.setItem('g_token', accessToken);
+            localStorage.setItem('g_token_expiry', tokenExpiry.toString());
+            await fetchUserProfile();
+            await flushQueue();
+            await pullFromSheets();
+          }
+        });
+      }
+
+      if (isTokenValid()) {
+        updateSyncStatus('online', `${userName} connecté`);
+        flushQueue();
+        pullFromSheets();
+      } else {
+        updateSyncStatus('offline', syncQueue.length ? `Hors-ligne (${syncQueue.length} en attente)` : 'Non connecté');
+      }
+    };
+
+    function isTokenValid() {
+      return accessToken && Date.now() < tokenExpiry;
+    }
+
+    function handleAuthClick() {
+      if (!tokenClient) return alert('Script Google non chargé (vérifie ta connexion).');
+      tokenClient.requestAccessToken({ prompt: isTokenValid() ? '' : 'consent' });
+    }
+
+    async function fetchUserProfile() {
+      try {
+        const res = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const data = await res.json();
+        if (data.given_name) {
+          userName = data.given_name;
+          localStorage.setItem('g_username', userName);
+        }
+      } catch (e) { /* Ignore */ }
+    }
+
+    // ==========================================
+    // CONTRÔLES INTERFACE
+    // ==========================================
+    function adjustMilk(delta) {
+      milkMl = Math.max(10, milkMl + delta);
+      localStorage.setItem('last_milk_ml', milkMl.toString());
+      document.getElementById('milk-val').textContent = milkMl;
+    }
+
+    function adjustTemp(delta) {
+      tempVal = Math.round((tempVal + delta) * 10) / 10;
+      document.getElementById('temp-val').textContent = tempVal.toFixed(1);
+    }
+
+    function toggleSleep() {
+      const now = new Date();
+      if (!isSleeping) {
+        isSleeping = true;
+        sleepStart = now;
+        localStorage.setItem('is_sleeping', 'true');
+        localStorage.setItem('sleep_start', now.toISOString());
+        logEvent('SOMMEIL', 'Coucher', '', '');
+        syncSleepStateToSheet('DORT', now.toISOString());
+      } else {
+        isSleeping = false;
+        const diffMin = sleepStart ? Math.max(1, Math.round((now - sleepStart) / 60000)) : 0;
+        localStorage.setItem('is_sleeping', 'false');
+        localStorage.removeItem('sleep_start');
+        logEvent('SOMMEIL', 'Réveil', diffMin ? formatMins(diffMin) : '', '');
+        syncSleepStateToSheet('EVEILLE', '');
+        sleepStart = null;
+      }
+      updateSleepButtonUI();
+      updateUI();
+    }
+
+    function updateSleepButtonUI() {
+      const btn = document.getElementById('btn-sleep');
+      if (isSleeping) {
+        btn.classList.add('sleeping');
+        const mins = sleepStart ? Math.round((new Date() - sleepStart) / 60000) : 0;
+        btn.textContent = `Réveil maintenant (Dort depuis ${formatMins(mins)})`;
+      } else {
+        btn.classList.remove('sleeping');
+        btn.textContent = 'Coucher maintenant';
+      }
+    }
+
+    function promptNote() {
+      const txt = prompt('Remarque (utilise le micro du clavier pour dicter) :');
+      if (txt && txt.trim()) logEvent('NOTE', 'Note', '', txt.trim());
+    }
+
+    function logEvent(type, subType, val, note) {
+      const entry = {
+        ts: new Date().toISOString(),
+        parent: userName,
+        type,
+        subType,
+        val,
+        note
+      };
+
+      logs.unshift(entry);
+      if (logs.length > 50) logs.pop();
+      localStorage.setItem('baby_logs', JSON.stringify(logs));
+
+      syncQueue.push(entry);
+      localStorage.setItem('baby_sync_queue', JSON.stringify(syncQueue));
+
+      showToast(subType + (val ? ' (' + val + ')' : ''));
+      updateUI();
+      flushQueue();
+    }
+
+    function undoLast() {
+      if (logs.length === 0) return;
+      const removed = logs.shift();
+      localStorage.setItem('baby_logs', JSON.stringify(logs));
+      syncQueue = syncQueue.filter(item => item.ts !== removed.ts);
+      localStorage.setItem('baby_sync_queue', JSON.stringify(syncQueue));
+      updateUI();
+      showToast('Entrée locale annulée');
+    }
+
+    // ==========================================
+    // SYNCHRONISATION GOOGLE SHEETS (PUSH & PULL)
+    // ==========================================
+    async function flushQueue() {
+      if (isSyncing || syncQueue.length === 0) return;
+      if (!navigator.onLine || !isTokenValid()) {
+        updateSyncStatus('offline', `${syncQueue.length} en attente (hors-ligne)`);
+        return;
+      }
+
+      isSyncing = true;
+      updateSyncStatus('online', `Sync (${syncQueue.length})...`);
+
+      const rows = syncQueue.map(e => [e.ts, e.parent, e.type, e.subType, e.val, e.note]);
+
+      try {
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/Logs!A:F:append?valueInputOption=USER_ENTERED`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ values: rows })
+        });
+
+        if (res.ok) {
+          syncQueue = [];
+          localStorage.setItem('baby_sync_queue', '[]');
+          updateSyncStatus('online', `${userName} — À jour`);
+        } else if (res.status === 401) {
+          accessToken = null;
+          updateSyncStatus('offline', 'Session expirée (clique Connexion)');
+        } else {
+          updateSyncStatus('offline', `Erreur sync (${syncQueue.length} en attente)`);
+        }
+      } catch (err) {
+        updateSyncStatus('offline', `Réseau indisponible (${syncQueue.length} en attente)`);
+      } finally {
+        isSyncing = false;
+      }
+    }
+
+    async function syncSleepStateToSheet(state, startIso) {
+      if (!navigator.onLine || !isTokenValid()) return;
+      try {
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/Etat!A1:B1?valueInputOption=USER_ENTERED`;
+        await fetch(url, {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ values: [[state, startIso]] })
+        });
+      } catch (e) { /* Sera resynchronisé au prochain passage */ }
+    }
+
+    async function pullFromSheets() {
+      if (!navigator.onLine || !isTokenValid()) return;
+      try {
+        // 1. Lire l'état du sommeil partagé
+        const stateRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/Etat!A1:B1`, {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (stateRes.ok) {
+          const stateData = await stateRes.json();
+          const row = stateData.values && stateData.values[0];
+          if (row && row[0] === 'DORT' && row[1]) {
+            isSleeping = true;
+            sleepStart = new Date(row[1]);
+            localStorage.setItem('is_sleeping', 'true');
+            localStorage.setItem('sleep_start', row[1]);
+          } else if (row && row[0] === 'EVEILLE') {
+            isSleeping = false;
+            sleepStart = null;
+            localStorage.setItem('is_sleeping', 'false');
+            localStorage.removeItem('sleep_start');
+          }
+          updateSleepButtonUI();
+        }
+
+        // 2. Lire les dernières lignes de Logs pour fusionner avec les saisies de l'autre parent
+        const logsRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/Logs!A:F`, {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (logsRes.ok) {
+          const logsData = await logsRes.json();
+          const rows = (logsData.values || []).slice(1); // Ignore l'en-tête
+          const remoteLogs = rows.slice(-30).reverse().map(r => ({
+            ts: r[0] || '',
+            parent: r[1] || '',
+            type: r[2] || '',
+            subType: r[3] || '',
+            val: r[4] || '',
+            note: r[5] || ''
+          }));
+
+          // Fusionne les entrées distantes avec les entrées locales non encore envoyées
+          const merged = [...syncQueue, ...remoteLogs];
+          merged.sort((a, b) => new Date(b.ts) - new Date(a.ts));
+          logs = merged.slice(0, 40);
+          localStorage.setItem('baby_logs', JSON.stringify(logs));
+          updateUI();
+          updateSyncStatus('online', `${userName} — À jour`);
+        }
+      } catch (e) { /* Mode hors-ligne conservé */ }
+    }
+
+    // ==========================================
+    // AFFICHAGE & UTILITAIRES
+    // ==========================================
+    function updateSyncStatus(state, text) {
+      const dot = document.getElementById('sync-dot');
+      dot.className = 'dot ' + state;
+      document.getElementById('sync-label').textContent = text;
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 1600);
+    }
+
+    function updateUI() {
+      const list = document.getElementById('log-list');
+      list.innerHTML = logs.slice(0, 8).map(l => {
+        const d = new Date(l.ts);
+        const timeStr = isNaN(d) ? '' : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        const detail = l.val || l.note || '';
+        return `<li>
+          <span><strong>${l.subType}</strong> ${detail ? '— ' + detail : ''}</span>
+          <span class="log-meta">${l.parent ? l.parent + ' · ' : ''}${timeStr}</span>
+        </li>`;
+      }).join('');
+
+      const lastMilk = logs.find(l => l.type === 'TETEE');
+      if (lastMilk) {
+        const mins = Math.max(0, Math.round((new Date() - new Date(lastMilk.ts)) / 60000));
+        document.getElementById('last-milk').textContent = `${formatMins(mins)}${lastMilk.val ? ' (' + lastMilk.val + ')' : ''}`;
+      }
+
+      const lastDiaper = logs.find(l => l.type === 'COUCHE');
+      if (lastDiaper) {
+        const mins = Math.max(0, Math.round((new Date() - new Date(lastDiaper.ts)) / 60000));
+        document.getElementById('last-diaper').textContent = `${formatMins(mins)} (${lastDiaper.subType.split(' ')[0]})`;
+      }
+
+      if (isSleeping && sleepStart) {
+        const mins = Math.max(0, Math.round((new Date() - sleepStart) / 60000));
+        document.getElementById('sleep-status').textContent = `Dort (${formatMins(mins)})`;
+        updateSleepButtonUI();
+      } else {
+        document.getElementById('sleep-status').textContent = 'Éveillé';
+      }
+    }
+
+    function formatMins(m) {
+      if (m < 60) return m + ' min';
+      return Math.floor(m / 60) + 'h' + (m % 60).toString().padStart(2, '0');
+    }
+
+    // Relance automatique de la sync dès le retour du réseau ou au réveil de l'écran
+    window.addEventListener('online', () => { flushQueue(); pullFromSheets(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        updateUI();
+        if (isTokenValid()) { flushQueue(); pullFromSheets(); }
+      }
+    });
+    setInterval(updateUI, 30000);
+  </script>
+</body>
+</html>
